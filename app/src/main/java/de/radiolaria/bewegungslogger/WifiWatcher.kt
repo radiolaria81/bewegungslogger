@@ -46,6 +46,12 @@ class WifiWatcher(
         handler.post { if (lastBssid == "init") report(null, null) }
     }
 
+    /** Ist gerade irgendein WLAN verbunden? Direkte Abfrage, unabhängig von verpassten Callbacks. */
+    @Suppress("DEPRECATION")
+    fun wlanVerbunden(): Boolean = runCatching {
+        cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+    }.getOrDefault(true)  // im Zweifel nichts ändern
+
     fun stop() {
         callback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
         callback = null

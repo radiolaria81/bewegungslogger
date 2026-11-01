@@ -126,6 +126,15 @@ class LoggerService : Service(), SensorEventListener2 {
         override fun onTrigger(event: TriggerEvent) {
             handler.post {
                 sigCount++
+                // Bewegung, während noch "ortsfest" gilt: WLAN selbst prüfen. Ist es weg, sofort "unterwegs" –
+                // die 60-s-Wartezeit (leaveStationary) läuft im Tiefschlaf nicht weiter (1.11.2026: Hinfahrt ohne GPS).
+                if (stationary && !wifi.wlanVerbunden()) {
+                    handler.removeCallbacks(leaveStationary)
+                    Live.bssid = null
+                    Live.ssid = null
+                    ssid = null
+                    setStationary(false, false)
+                }
                 if (!stationary) {
                     evidence()
                     startSession()

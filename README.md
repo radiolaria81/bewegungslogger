@@ -16,6 +16,8 @@ Gehen, Rad oder Auto, entscheidet später die lokale KI. Kein Google, keine Bibl
   (Bewegung dabei: GPS-Geschwindigkeit ≥ 1 m/s, ≥ 100 m Ortswechsel, oder ≥ 30 Schritte/Intervall).
 - Ortsfeste WLANs werden am Namen (SSID) erkannt, alle Zugangspunkte (2,4/5 GHz, Repeater, Mesh) zählen mit.
   Verschwindet das ortsfeste WLAN, gilt das erst nach 60 s ohne Rückkehr (Zugangspunktwechsel, kurze Aussetzer).
+  Ausnahme (ab 1.0.4): Meldet der Significant-Motion-Sensor Bewegung und ist kein WLAN mehr verbunden, gilt sofort
+  „unterwegs“ – die 60-s-Wartezeit läuft im Tiefschlaf nicht weiter, sonst startet GPS erst am Ziel.
 
 Alle Schwellen stehen als Konstanten oben in `LoggerService.kt`. Sie sind gewählte Startwerte,
 nicht kalibriert.
