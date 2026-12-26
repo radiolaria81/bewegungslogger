@@ -29,6 +29,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 
@@ -117,6 +118,7 @@ class LoggerService : Service(), SensorEventListener2 {
     private var anchor: Location? = null
     private var flushPending = false
     private var exportNowRequested = false
+    private var aufgeraeumtAm: LocalDate? = null      // alte Dateien im Zielordner: einmal pro Tag
     private var stepsRegistered = false
 
     private val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
@@ -401,6 +403,11 @@ class LoggerService : Service(), SensorEventListener2 {
             r.isFailure -> Live.lastExport = "$hm Fehler: ${r.exceptionOrNull()?.message}"
             r.getOrNull() == -1 -> Live.lastExport = "kein Zielordner gewählt (${recorder.pendingCount(now)} Stunden warten)"
             (r.getOrNull() ?: 0) > 0 -> Live.lastExport = "$hm: ${r.getOrNull()} Datei(en) exportiert"
+        }
+        val heute = LocalDate.now()
+        if (r.isSuccess && r.getOrNull() != -1 && aufgeraeumtAm != heute) {
+            aufgeraeumtAm = heute
+            runCatching { recorder.alteLoeschen(heute) }
         }
     }
 

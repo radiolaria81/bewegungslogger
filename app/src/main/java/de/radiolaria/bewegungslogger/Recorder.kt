@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 
@@ -35,13 +36,13 @@ class Recorder(private val ctx: Context) {
 
     /**
      * Sofort-Export: Die laufende Stunde wird als Teildatei abgeschlossen
-     * (bewegung_..._HH+0200_teil-HHmm.jsonl) und mit allen abgeschlossenen Stunden exportiert.
+     * (bewegung_..._HH+0200_teil-HHmmss.jsonl; mit Sekunden, sonst gälte die zweite Teildatei derselben Minute als schon exportiert) und mit allen abgeschlossenen Stunden exportiert.
      * Spätere Datensätze derselben Stunde landen in der normalen Stundendatei.
      */
     fun exportNow(nowMs: Long): Int {
         val cur = File(dir, fileNameFor(nowMs))
         if (cur.exists() && Prefs.treeUri(ctx) != null) {
-            val base = cur.name.removeSuffix(".jsonl") + "_teil-" + SimpleDateFormat("HHmm", Locale.US).format(Date(nowMs))
+            val base = cur.name.removeSuffix(".jsonl") + "_teil-" + SimpleDateFormat("HHmmss", Locale.US).format(Date(nowMs))
             var target = File(dir, "$base.jsonl")
             var i = 2
             while (target.exists()) target = File(dir, "$base-${i++}.jsonl")
@@ -86,6 +87,25 @@ class Recorder(private val ctx: Context) {
             count++
         }
         return count
+    }
+
+    /**
+     * Löscht im Zielordner eigene Dateien, die älter als Aufraeumen.AUFBEWAHREN_TAGE sind.
+     * @return Anzahl gelöschter Dateien
+     */
+    fun alteLoeschen(heute: LocalDate): Int {
+        val tree = Prefs.treeUri(ctx) ?: return 0
+        val cr = ctx.contentResolver
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val alt = ArrayList<Uri>()
+        cr.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(1) ?: continue
+                if (Aufraeumen.istAlt(name, heute)) alt += DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
+            }
+        }
+        return alt.count { runCatching { DocumentsContract.deleteDocument(cr, it) }.getOrDefault(false) }
     }
 
     private fun childNames(tree: Uri, parentId: String): Set<String> {

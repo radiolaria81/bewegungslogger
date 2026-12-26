@@ -26,6 +26,12 @@ Gehen, Rad oder Auto, entscheidet später die lokale KI. Kein Google, keine Bibl
 Alle Schwellen stehen als Konstanten oben in `LoggerService.kt`. Sie sind gewählte Startwerte,
 nicht kalibriert.
 
+## Aufräumen auf dem Handy (ab 1.0.6)
+
+Einmal täglich löscht die App im Zielordner eigene Dateien (`bewegung_….jsonl`, `baro_roh_….csv`), deren Datum im
+Namen mehr als 14 Tage zurückliegt. Andere Dateien bleiben unberührt. Voraussetzung: Die Dateien werden per
+„Automatisch hochladen“ zum Server kopiert. Bei einem synchronisierten Ordner würden sie auch dort gelöscht.
+
 ## Datenformat
 
 Datei pro Stunde, z. B. `bewegung_2026-10-17_14+0200.jsonl` (Versatz zu UTC im Namen, damit die
@@ -71,7 +77,7 @@ Fehlende Zeilen = App lief nicht.
 4. Zu Hause „Aktuelles WLAN als ortsfest eintragen“. Entfernen geht in der Einrichtung.
 
 „Logdatei jetzt erstellen“ schließt die laufende Stunde sofort als Teildatei ab
-(`bewegung_2026-10-17_14+0200_teil-1432.jsonl`) und exportiert sie mit allen abgeschlossenen
+(`bewegung_2026-10-17_14+0200_teil-143205.jsonl`) und exportiert sie mit allen abgeschlossenen
 Stunden. Was danach in derselben Stunde aufgezeichnet wird, kommt zum Stundenende in die normale
 Stundendatei – keine Doppelungen, keine nachträglich geänderten Dateien.
 
