@@ -1,5 +1,6 @@
 package de.radiolaria.bewegungslogger
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -53,6 +54,7 @@ class LoggerService : Service(), SensorEventListener2 {
         const val ACTION_KALIB_STOP = "kalib_stop"
         const val ACTION_MARKE = "marke"           // Extra EXTRA_LABEL
         const val EXTRA_LABEL = "label"
+        const val ACTION_WECKER = "wecker"         // Weckalarm, solange ortsfest (Rückfall, falls nichts anderes weckt)
 
         private const val CHANNEL = "logger"
         private const val NOTIF_ID = 1
@@ -74,6 +76,7 @@ class LoggerService : Service(), SensorEventListener2 {
         private const val LEAVE_DELAY_MS = 60_000L         // so lange muss das ortsfeste WLAN weg sein
         private const val RECORD_VERSION = 1
         private const val KALIB_MAX_MS = 2 * 60 * 60_000L    // Kalibrierung endet spätestens nach 2 h
+        private const val WECKER_MS = 10 * 60_000L          // Weckalarm-Abstand, solange ortsfest (Android-Doze: ~9 min min.)
     }
 
     private lateinit var thread: HandlerThread
@@ -85,6 +88,10 @@ class LoggerService : Service(), SensorEventListener2 {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var stepSensor: Sensor? = null
+    private var stepWakeup = false                  // Schrittzähler weckt das Gerät (nicht jedes Handy hat das)
+    private var sigAktiv = false                    // Significant-Motion zuletzt erfolgreich angemeldet
+    private var wlanWegMs = 0L                      // Zeitpunkt der WLAN-weg-Meldung im laufenden Intervall
+    private var wlanWegLock: PowerManager.WakeLock? = null
     private var sigSensor: Sensor? = null
     private var accSensor: Sensor? = null
     private var baroSensor: Sensor? = null
@@ -126,15 +133,10 @@ class LoggerService : Service(), SensorEventListener2 {
         override fun onTrigger(event: TriggerEvent) {
             handler.post {
                 sigCount++
+                sigAktiv = false
                 // Bewegung, während noch "ortsfest" gilt: WLAN selbst prüfen. Ist es weg, sofort "unterwegs" –
                 // die 60-s-Wartezeit (leaveStationary) läuft im Tiefschlaf nicht weiter (1.11.2026: Hinfahrt ohne GPS).
-                if (stationary && !wifi.wlanVerbunden()) {
-                    handler.removeCallbacks(leaveStationary)
-                    Live.bssid = null
-                    Live.ssid = null
-                    ssid = null
-                    setStationary(false, false)
-                }
+                if (stationary && !wifi.wlanVerbunden()) wlanWeg(sofort = true)
                 if (!stationary) {
                     evidence()
                     startSession()
@@ -181,6 +183,17 @@ class LoggerService : Service(), SensorEventListener2 {
                 handler.removeCallbacks(tick)
                 if (!flushPending) onTick()
             }
+            ACTION_WECKER -> if (started) {
+                // Gerät kurz wach halten, bis der logger-Thread geprüft hat
+                val wl = getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bewegungslogger:wecker").also { it.acquire(30_000L) }
+                handler.post {
+                    if (stationary && !wifi.wlanVerbunden()) wlanWeg(sofort = true)
+                    if (!flushPending) { handler.removeCallbacks(tick); onTick() }
+                    planeWecker()
+                    handler.postDelayed({ if (wl.isHeld) wl.release() }, FLUSH_TIMEOUT_MS + 1_000L)
+                }
+            }
             ACTION_KALIB_START -> if (started) handler.post { kalibStart() }
             ACTION_KALIB_STOP -> if (started) handler.post { kalibStop() }
             ACTION_MARKE -> if (started) {
@@ -212,6 +225,8 @@ class LoggerService : Service(), SensorEventListener2 {
                 handler.removeCallbacksAndMessages(null)
                 sm.unregisterListener(this)
                 sigSensor?.let { sm.cancelTriggerSensor(sigListener, it) }
+                weckerAus()
+                wlanWegLock?.let { if (it.isHeld) it.release() }
                 wifi.stop()
                 Live.running = false
                 Live.gpsOn = false
@@ -227,7 +242,9 @@ class LoggerService : Service(), SensorEventListener2 {
     // ---------- Start ----------
 
     private fun startAll() {
-        stepSensor = sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+        // Weckender Schrittzähler, falls vorhanden: Schritte wecken das Gerät auch im Tiefschlaf
+        stepSensor = sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)?.also { stepWakeup = true }
+            ?: sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
         sigSensor = sm.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
         accSensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         baroSensor = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
@@ -259,8 +276,29 @@ class LoggerService : Service(), SensorEventListener2 {
         }
     }
 
+    /** Neu anmelden; vorher abmelden, damit der Rückgabewert den tatsächlichen Zustand zeigt. */
     private fun armSig() {
-        sigSensor?.let { sm.requestTriggerSensor(sigListener, it) }
+        val s = sigSensor ?: return
+        runCatching { sm.cancelTriggerSensor(sigListener, s) }
+        sigAktiv = runCatching { sm.requestTriggerSensor(sigListener, s) }.getOrDefault(false)
+    }
+
+    // ---------- Weckalarm (nur solange ortsfest) ----------
+
+    private fun weckerIntent(): PendingIntent = PendingIntent.getService(
+        this, 2, Intent(this, LoggerService::class.java).setAction(ACTION_WECKER),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun planeWecker() {
+        if (!stationary) { weckerAus(); return }
+        getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + WECKER_MS, weckerIntent()
+        )
+    }
+
+    private fun weckerAus() {
+        runCatching { getSystemService(AlarmManager::class.java).cancel(weckerIntent()) }
     }
 
     // ---------- Takt ----------
@@ -306,6 +344,10 @@ class LoggerService : Service(), SensorEventListener2 {
         rec.put("stationary_wifi", stationary)
         rec.put("gps_on", sessionInInterval || session)
         rec.put("sig_motion", sigCount)
+        if (!sigAktiv) armSig()  // ausgefallene Anmeldung bei jedem Takt erneuern (25.12.2026: Sensor wochenlang stumm)
+        rec.put("sig_aktiv", sigAktiv)
+        rec.put("schritt_weckend", stepWakeup)
+        if (wlanWegMs > 0) rec.put("wlan_weg", isoFmt.format(Date(wlanWegMs)))
         battery()?.let { rec.put("batt", it) }
         rec.put("gps", gps)
         baro.result()?.let { b ->  // Luftdruck (nur außerhalb ortsfester WLANs und kurz danach)
@@ -331,6 +373,7 @@ class LoggerService : Service(), SensorEventListener2 {
 
         steps = 0
         sigCount = 0
+        wlanWegMs = 0L
         gps = JSONArray()
         accel.reset()
         baro.reset()
@@ -379,6 +422,8 @@ class LoggerService : Service(), SensorEventListener2 {
                 steps += d
                 rollStepsDay(System.currentTimeMillis())
                 Live.stepsToday += d
+                // Schritte, obwohl noch "ortsfest": WLAN selbst prüfen (falls die WLAN-Meldung im Tiefschlaf ausblieb)
+                if (stationary && steps >= STEPS_START && !wifi.wlanVerbunden()) wlanWeg(sofort = true)
                 if (!stationary && !session && steps >= STEPS_START) {
                     evidence()
                     startSession()
@@ -403,24 +448,52 @@ class LoggerService : Service(), SensorEventListener2 {
         val st = Prefs.isStationary(this, bssid, newSsid)
         if (st) {
             handler.removeCallbacks(leaveStationary)
+            wlanWegLock?.let { if (it.isHeld) it.release() }
             setStationary(true, force)
         } else if (stationary && !force) {
-            // Erst nach LEAVE_DELAY_MS ohne Rückkehr als "WLAN weg" werten (Zugangspunktwechsel, kurze Aussetzer)
-            handler.removeCallbacks(leaveStationary)
-            handler.postDelayed(leaveStationary, LEAVE_DELAY_MS)
+            wlanWeg(sofort = false)
         } else {
             setStationary(false, force)
         }
     }
 
+    /**
+     * Ortsfestes WLAN ist weg. Erst nach LEAVE_DELAY_MS ohne Rückkehr gilt das (Zugangspunktwechsel, kurze
+     * Aussetzer) – dafür wird das Gerät so lange wach gehalten, sonst bleibt die Wartezeit im Tiefschlaf stehen.
+     * Danach sofort GPS: wer das Heim-WLAN verlässt, ist unterwegs. Steht man nur herum, endet die Sitzung
+     * nach STOP_AFTER_MS ohne Bewegung von selbst.
+     * sofort = true: WLAN nachweislich nicht mehr verbunden (Bewegung/Wecker hat geprüft) → ohne Wartezeit.
+     */
+    private fun wlanWeg(sofort: Boolean) {
+        if (wlanWegMs == 0L) wlanWegMs = System.currentTimeMillis()
+        handler.removeCallbacks(leaveStationary)
+        if (sofort) {
+            Live.bssid = null; Live.ssid = null; ssid = null
+            leaveStationary.run()
+            return
+        }
+        if (wlanWegLock?.isHeld != true) {
+            wlanWegLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bewegungslogger:wlanweg")
+                .also { it.acquire(LEAVE_DELAY_MS + 30_000L) }
+        }
+        handler.postDelayed(leaveStationary, LEAVE_DELAY_MS)
+    }
+
     private val leaveStationary = Runnable {
-        if (!Prefs.isStationary(this, Live.bssid, Live.ssid)) setStationary(false, false)
+        wlanWegLock?.let { if (it.isHeld) it.release() }
+        if (stationary && !Prefs.isStationary(this, Live.bssid, Live.ssid)) {
+            setStationary(false, false)
+            evidence()
+            startSession()
+        }
     }
 
     private fun setStationary(st: Boolean, force: Boolean) {
         if (st == stationary && !force) return
         stationary = st
         Live.stationary = st
+        if (st) planeWecker() else weckerAus()
         if (stationary && session) stopSession()
         updateBaro()
         updateNotification()

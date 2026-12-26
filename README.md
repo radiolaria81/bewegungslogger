@@ -18,6 +18,10 @@ Gehen, Rad oder Auto, entscheidet später die lokale KI. Kein Google, keine Bibl
   Verschwindet das ortsfeste WLAN, gilt das erst nach 60 s ohne Rückkehr (Zugangspunktwechsel, kurze Aussetzer).
   Ausnahme (ab 1.0.4): Meldet der Significant-Motion-Sensor Bewegung und ist kein WLAN mehr verbunden, gilt sofort
   „unterwegs“ – die 60-s-Wartezeit läuft im Tiefschlaf nicht weiter, sonst startet GPS erst am Ziel.
+- Ab 1.0.5: Verschwindet das ortsfeste WLAN, hält die App das Gerät die 60 s wach und startet danach sofort GPS
+  (endet nach 1 min ohne Bewegung von selbst). Weckender Schrittzähler wird genutzt, wenn vorhanden; Schritte bei
+  „ortsfest“ lösen eine WLAN-Prüfung aus. Solange ortsfest, weckt zusätzlich ein Alarm etwa alle 10 min (Rückfall).
+  Der Significant-Motion-Sensor wird bei jedem Takt neu angemeldet, falls die Anmeldung verloren ging.
 
 Alle Schwellen stehen als Konstanten oben in `LoggerService.kt`. Sie sind gewählte Startwerte,
 nicht kalibriert.
@@ -48,6 +52,9 @@ deshalb Start und Ende):
 | `gps[]` | Rohpunkte: Zeit (ms), Lage, Genauigkeit (m), Geschwindigkeit (m/s, Doppler), Höhe |
 | `hpa` | Luftdruck-Mittel des Intervalls (hPa), nur wenn das Handy ein Barometer hat; außerhalb ortsfester WLANs und noch 3 min nach dem Verbinden (Treppenhaus) |
 | `hpa_end` | letzter Luftdruckwert des Intervalls (hPa) |
+| `sig_aktiv` | ab 1.0.5: Significant-Motion-Sensor ist angemeldet (false = ausgefallen) |
+| `schritt_weckend` | ab 1.0.5: Schrittzähler weckt das Gerät |
+| `wlan_weg` | ab 1.0.5: Zeitpunkt, zu dem die App das Verschwinden des ortsfesten WLANs bemerkt hat (nur wenn im Intervall) |
 | `steig_max` | schnellster Anstieg im Intervall (m/s, über 10 s). Fehlt, wenn keine 10 s Messwerte vorlagen. Achtung: Treppe und Radfahren lieferten 0,7–1,0 m/s (21.10.2026) – als Fahrstuhl-Merkmal noch nicht brauchbar, siehe Kalibrierung |
 | `acc` | nur bei GPS an: Betrag der Beschleunigung, Mittel/Std.-Abw. (m/s²), vorherrschende Frequenz 0,5–5 Hz und ihr Leistungsanteil |
 
